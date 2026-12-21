@@ -1,0 +1,27 @@
+# Blueprint de Render: API (Node) + Postgres.
+# Render > New > Blueprint > elegir este repo.
+databases:
+  - name: ops-intake-db
+    plan: free
+    databaseName: ops_intake
+
+services:
+  - type: web
+    name: ops-intake-api
+    runtime: node
+    plan: free
+    rootDir: server
+    buildCommand: npm install
+    # La migración es idempotente (CREATE TABLE IF NOT EXISTS), se corre en cada arranque.
+    startCommand: npm run db:migrate && npm start
+    healthCheckPath: /api/health
+    envVars:
+      - key: DATABASE_URL
+        fromDatabase:
+          name: ops-intake-db
+          property: connectionString
+      - key: NODE_VERSION
+        value: "22"
+      # Completar con la URL de Vercel una vez desplegado el frontend (ej. https://ops-intake.vercel.app)
+      - key: CORS_ORIGIN
+        sync: false
