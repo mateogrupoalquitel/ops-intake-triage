@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { query } from '../db.js';
 import { triage, STATUSES, DELIVERY_TYPES } from '../triage.js';
+import { buildOrderFilter } from '../orderQuery.js';
 
 const router = Router();
 
@@ -59,24 +60,20 @@ async function findOrder(id) {
 // Express 4 no captura errores async solo.
 const wrap = (fn) => (req, res, next) => fn(req, res, next).catch(next);
 
-// GET /api/orders?status=blocked
+// GET /api/orders?status=blocked&q=boda   (q: cliente/evento o # de pedido; ambos opcionales)
 router.get('/', wrap(async (req, res) => {
-  const { status } = req.query;
-  if (status && status !== 'all') {
-    if (!STATUSES.includes(status)) throw new HttpError(400, `status inválido: ${status}`);
-    const { rows } = await query(
-      'SELECT * FROM orders WHERE status = $1 ORDER BY delivery_datetime ASC NULLS LAST, id DESC',
-      [status],
-    );
-    return res.json(rows);
-  }
-  const { rows } = await query('SELECT * FROM orders ORDER BY delivery_datetime ASC NULLS LAST, id DESC');
+  const { where, params } = buildOrderFilter(req.query);
+  const { rows } = await query(
+    `SELECT * FROM orders ${where} ORDER BY delivery_datetime ASC NULLS LAST, id DESC`,
+    params,
+  );
   res.json(rows);
 }));
 
-// GET /api/orders/counts -> { all, blocked, ready, ... }
-router.get('/counts', wrap(async (_req, res) => {
-  const { rows } = await query('SELECT status, COUNT(*)::int AS n FROM orders GROUP BY status');
+// GET /api/orders/counts?q=boda -> { all, blocked, ready, ... } (respeta la búsqueda, no el status)
+router.get('/counts', wrap(async (req, res) => {
+  const { where, params } = buildOrderFilter(req.query, { includeStatus: false });
+  const { rows } = await query(`SELECT status, COUNT(*)::int AS n FROM orders ${where} GROUP BY status`, params);
   const counts = Object.fromEntries(STATUSES.map((s) => [s, 0]));
   let all = 0;
   for (const r of rows) {

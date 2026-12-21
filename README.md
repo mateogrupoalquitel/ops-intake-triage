@@ -32,15 +32,16 @@ render.yaml  ← blueprint de Render (API + Postgres)
 - `blocked` y `ready` **no se pueden forzar a mano**: pedirlos en `/status` equivale a re-evaluar con la regla.
 - El frontend tiene una copia de solo lectura (`client/src/triagePreview.js`) para la vista previa en vivo;
   el backend siempre recalcula al guardar.
-- Tests: `cd server && npm test` (regla, CORS y rutas) y `cd client && npm test` (errores de red).
+- Tests: `cd server && npm test` (regla, CORS, rutas, filtros) y `cd client && npm test` (validaciones, acciones por fila, errores de red).
+  Integración con Postgres real (opcional, **vacía la tabla** de esa base): `TEST_DATABASE_URL=postgres://.../ops_intake_test npm test`.
 
 ## API
 
 | Método | Ruta | Descripción |
 |---|---|---|
 | GET | `/api/health` | `{ ok, db, cors }`: chequea Postgres y muestra los orígenes CORS efectivos |
-| GET | `/api/orders?status=blocked` | Lista (filtro opcional: `all`, `blocked`, `ready`, `in_prep`, `dispatched`, `cancelled`) |
-| GET | `/api/orders/counts` | Contadores por estado + `all` |
+| GET | `/api/orders?status=blocked&q=boda` | Lista. Opcionales: `status` (`all`, `blocked`, `ready`, `in_prep`, `dispatched`, `cancelled`) y `q` (cliente/evento, o `#123` / `123` por número de pedido) |
+| GET | `/api/orders/counts?q=boda` | Contadores por estado + `all` (respeta `q`) |
 | GET | `/api/orders/:id` | Un pedido |
 | POST | `/api/orders` | Crea. Acepta incompletos; aplica triage |
 | PATCH | `/api/orders/:id` | Edita parcial (solo campos enviados); aplica triage |
