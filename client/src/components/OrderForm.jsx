@@ -1,7 +1,8 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../api.js';
 import { FIELD_LABELS, STATUS_LABELS, fieldLabel, toLocalInput } from '../constants.js';
 import { previewMissingFields } from '../triagePreview.js';
+import { MAX_LEN, toPayload, validateForm } from '../formValidation.js';
 import StatusBadge from './StatusBadge.jsx';
 import ApiErrorBox from './ApiErrorBox.jsx';
 
@@ -22,27 +23,36 @@ export default function OrderForm({ orderId, onDone, onCancel }) {
   const [form, setForm] = useState(EMPTY);
   const [saved, setSaved] = useState(null); // pedido tal como lo devolvió el backend
   const [loading, setLoading] = useState(isEdit);
+  const [loadError, setLoadError] = useState(null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState(null);
+  const [dateBadInput, setDateBadInput] = useState(false);
+  const [triedSubmit, setTriedSubmit] = useState(false);
+  const savingRef = useRef(false); // guard sincrónico contra doble submit (doble click / Enter)
+  const formRef = useRef(null);
 
-  useEffect(() => {
+  const loadOrder = useCallback(() => {
     if (!isEdit) return;
+    setLoading(true);
+    setLoadError(null);
     api
       .getOrder(orderId)
       .then((o) => {
         setSaved(o);
         setForm({
-          ...EMPTY,
           ...Object.fromEntries(Object.keys(EMPTY).map((k) => [k, o[k] ?? EMPTY[k]])),
           delivery_datetime: toLocalInput(o.delivery_datetime),
         });
       })
-      .catch((e) => setError(e))
+      .catch((e) => setLoadError(e))
       .finally(() => setLoading(false));
   }, [isEdit, orderId]);
 
+  useEffect(loadOrder, [loadOrder]);
+
   const missing = useMemo(() => previewMissingFields(form), [form]);
-  const isMissing = (f) => missing.includes(f);
+  const { errors, warnings } = useMemo(() => validateForm(form, { dateBadInput }), [form, dateBadInput]);
+  const errorFields = Object.keys(errors);
   const manualStatus = saved && MANUAL.includes(saved.status) ? saved.status : null;
   const predicted = manualStatus || (missing.length ? 'blocked' : 'ready');
 
@@ -50,13 +60,18 @@ export default function OrderForm({ orderId, onDone, onCancel }) {
 
   const submit = async (e) => {
     e.preventDefault();
+    if (savingRef.current) return;
+    setTriedSubmit(true);
+    if (errorFields.length) {
+      // Llevar el foco al primer campo con error de formato.
+      formRef.current?.querySelector(`[name="${errorFields[0]}"]`)?.focus();
+      return;
+    }
+    savingRef.current = true;
     setSaving(true);
     setError(null);
-    const payload = {
-      ...form,
-      delivery_datetime: form.delivery_datetime ? new Date(form.delivery_datetime).toISOString() : null,
-    };
     try {
+      const payload = toPayload(form);
       const result = isEdit ? await api.updateOrder(orderId, payload) : await api.createOrder(payload);
       const msg =
         result.status === 'blocked'
@@ -65,88 +80,158 @@ export default function OrderForm({ orderId, onDone, onCancel }) {
       onDone(msg);
     } catch (err) {
       setError(err);
+      savingRef.current = false;
       setSaving(false);
     }
   };
 
   if (loading) return <p className="muted">Cargando pedido…</p>;
 
-  const Field = ({ name, children, optional, hint }) => (
-    <label className={`field ${isMissing(name) ? 'is-missing' : ''}`}>
-      <span className="label">
-        {FIELD_LABELS[name]}
-        {optional ? <span className="opt"> (opcional)</span> : <span className="req"> *</span>}
-        {isMissing(name) && <span className="tag">falta</span>}
-      </span>
-      {children}
-      {hint && <span className="hint">{hint}</span>}
-    </label>
-  );
+  // Si no se pudo cargar el pedido, NO mostrar el formulario: guardarlo vacío pisaría los datos.
+  if (loadError) {
+    return (
+      <section className="card">
+        <h2>Editar pedido #{orderId}</h2>
+        <ApiErrorBox error={loadError} onRetry={loadOrder} retrying={loading} />
+        <button className="btn ghost" onClick={onCancel}>
+          Volver al tablero
+        </button>
+      </section>
+    );
+  }
+
+  const showError = (name) => errors[name] && (triedSubmit || name === 'delivery_datetime');
+
+  // Se llama como función (no como <Field/>) para que los inputs no se remonten y pierdan el foco.
+  const Field = ({ name, children, optional, hint }) => {
+    const len = typeof form[name] === 'string' ? form[name].length : 0;
+    const max = MAX_LEN[name];
+    return (
+      <label className={`field ${missing.includes(name) ? 'is-missing' : ''} ${showError(name) ? 'has-error' : ''}`}>
+        <span className="label">
+          {FIELD_LABELS[name]}
+          {optional ? <span className="opt"> (opcional)</span> : <span className="req"> *</span>}
+          {max && len > max * 0.8 && <span className="counter">{len}/{max}</span>}
+          {missing.includes(name) && <span className="tag">falta</span>}
+        </span>
+        {children}
+        {showError(name) && <span className="field-error">{errors[name]}</span>}
+        {!showError(name) && warnings[name] && <span className="field-warning">{warnings[name]}</span>}
+        {hint && <span className="hint">{hint}</span>}
+      </label>
+    );
+  };
+
+  const submitLabel = saving
+    ? 'Guardando…'
+    : `${isEdit ? 'Guardar cambios' : 'Crear pedido'}${!manualStatus && missing.length ? ' (queda Bloqueado)' : ''}`;
 
   return (
     <section className="form-layout">
-      <form className="card" onSubmit={submit}>
+      <form className="card" onSubmit={submit} ref={formRef} noValidate aria-busy={saving}>
         <h2>{isEdit ? `Editar pedido #${orderId}` : 'Nuevo pedido'}</h2>
         <p className="muted small">
-          Podés guardar aunque falten datos: el pedido queda <strong>Bloqueado</strong> hasta completarlos.
+          Los campos con <span className="req">*</span> son necesarios para que el pedido quede <strong>Listo</strong>.
+          Podés guardar aunque falten: queda <strong>Bloqueado</strong> hasta completarlos.
         </p>
 
-        {Field({
-          name: 'client_event_name',
-          children: (
-            <input value={form.client_event_name} onChange={set('client_event_name')} placeholder="Ej: Congreso Medicina - Hotel Plaza" autoFocus />
-          ),
-        })}
-
-        <div className="grid2">
+        <fieldset disabled={saving} className="plain">
           {Field({
-            name: 'delivery_datetime',
-            children: <input type="datetime-local" value={form.delivery_datetime} onChange={set('delivery_datetime')} />,
-          })}
-          {Field({
-            name: 'delivery_type',
+            name: 'client_event_name',
             children: (
-              <div className="segmented">
-                {[['pickup', 'Retiro'], ['delivery', 'Envío']].map(([v, l]) => (
-                  <button
-                    type="button"
-                    key={v}
-                    className={form.delivery_type === v ? 'active' : ''}
-                    onClick={() => setForm((f) => ({ ...f, delivery_type: v }))}
-                  >
-                    {l}
-                  </button>
-                ))}
-              </div>
+              <input
+                name="client_event_name"
+                value={form.client_event_name}
+                onChange={set('client_event_name')}
+                placeholder="Ej: Congreso Medicina - Hotel Plaza"
+                autoFocus
+              />
             ),
           })}
-        </div>
 
-        {form.delivery_type === 'delivery' &&
-          Field({
-            name: 'address',
-            hint: 'Obligatoria porque es envío.',
-            children: <input value={form.address} onChange={set('address')} placeholder="Calle, número, localidad, acceso" />,
+          <div className="grid2">
+            {Field({
+              name: 'delivery_datetime',
+              hint: 'Día, mes, año, hora y minutos (hora local).',
+              children: (
+                <input
+                  name="delivery_datetime"
+                  type="datetime-local"
+                  min="2000-01-01T00:00"
+                  max="2100-12-31T23:59"
+                  value={form.delivery_datetime}
+                  onChange={(e) => {
+                    setDateBadInput(e.target.validity.badInput);
+                    set('delivery_datetime')(e);
+                  }}
+                  onBlur={(e) => setDateBadInput(e.target.validity.badInput)}
+                />
+              ),
+            })}
+            {Field({
+              name: 'delivery_type',
+              children: (
+                <div className="segmented" role="radiogroup">
+                  {[['pickup', 'Retiro'], ['delivery', 'Envío']].map(([v, l]) => (
+                    <button
+                      type="button"
+                      role="radio"
+                      aria-checked={form.delivery_type === v}
+                      key={v}
+                      className={form.delivery_type === v ? 'active' : ''}
+                      onClick={() => setForm((f) => ({ ...f, delivery_type: v }))}
+                    >
+                      {l}
+                    </button>
+                  ))}
+                </div>
+              ),
+            })}
+          </div>
+
+          {form.delivery_type === 'delivery' &&
+            Field({
+              name: 'address',
+              hint: 'Obligatoria porque es envío.',
+              children: (
+                <input name="address" value={form.address} onChange={set('address')} placeholder="Calle, número, localidad, acceso" />
+              ),
+            })}
+
+          {Field({
+            name: 'items_text',
+            children: (
+              <textarea
+                name="items_text"
+                rows={4}
+                value={form.items_text}
+                onChange={set('items_text')}
+                placeholder={'2x proyector 5000lm\n4x micrófono inalámbrico'}
+              />
+            ),
           })}
 
-        {Field({
-          name: 'items_text',
-          children: (
-            <textarea rows={4} value={form.items_text} onChange={set('items_text')} placeholder={'2x proyector 5000lm\n4x micrófono inalámbrico'} />
-          ),
-        })}
+          {Field({
+            name: 'contact_info',
+            children: (
+              <input name="contact_info" value={form.contact_info} onChange={set('contact_info')} placeholder="Nombre + teléfono o mail" />
+            ),
+          })}
 
-        {Field({
-          name: 'contact_info',
-          children: <input value={form.contact_info} onChange={set('contact_info')} placeholder="Nombre + teléfono o mail" />,
-        })}
+          {Field({
+            name: 'notes',
+            optional: true,
+            children: (
+              <textarea name="notes" rows={3} value={form.notes} onChange={set('notes')} placeholder="Info adicional (no bloquea)" />
+            ),
+          })}
+        </fieldset>
 
-        {Field({
-          name: 'notes',
-          optional: true,
-          children: <textarea rows={3} value={form.notes} onChange={set('notes')} placeholder="Info adicional (no bloquea)" />,
-        })}
-
+        {triedSubmit && errorFields.length > 0 && (
+          <div className="submit-summary" role="alert">
+            No se guardó: corregí {errorFields.map(fieldLabel).join(', ')}.
+          </div>
+        )}
         <ApiErrorBox error={error} />
 
         <div className="form-actions">
@@ -154,7 +239,7 @@ export default function OrderForm({ orderId, onDone, onCancel }) {
             Volver
           </button>
           <button type="submit" className="btn primary" disabled={saving}>
-            {saving ? 'Guardando…' : isEdit ? 'Guardar cambios' : 'Crear pedido'}
+            {saving && <span className="spinner" aria-hidden />} {submitLabel}
           </button>
         </div>
       </form>
