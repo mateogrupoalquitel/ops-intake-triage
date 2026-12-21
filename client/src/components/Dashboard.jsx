@@ -72,7 +72,14 @@ export default function Dashboard({ onEdit, flash, onDismissFlash }) {
         ))}
       </nav>
 
-      {error && <div className="error">⚠ {error}</div>}
+      {error && (
+        <div className="error">
+          ⚠ {error}{' '}
+          <button className="btn" onClick={load} disabled={loading}>
+            {loading ? 'Reintentando…' : 'Reintentar'}
+          </button>
+        </div>
+      )}
 
       {loading && !orders.length ? (
         <p className="muted">Cargando…</p>

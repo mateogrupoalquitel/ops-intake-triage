@@ -2,15 +2,15 @@ import express from 'express';
 import cors from 'cors';
 import ordersRouter from './routes/orders.js';
 import { query } from './db.js';
+import { parseCorsOrigins } from './cors.js';
 
 export function createApp() {
   const app = express();
 
-  const origins = (process.env.CORS_ORIGIN || '')
-    .split(',')
-    .map((s) => s.trim())
-    .filter(Boolean);
-  app.use(cors(origins.length ? { origin: origins } : undefined));
+  const origins = parseCorsOrigins(process.env.CORS_ORIGIN);
+  console.log(`[cors] orígenes permitidos: ${origins ? origins.join(', ') : '*'}`);
+  // cors() también responde el preflight OPTIONS (204) para PATCH/POST con JSON.
+  app.use(cors(origins ? { origin: origins } : undefined));
   app.use(express.json({ limit: '200kb' }));
 
   app.get('/api/health', async (_req, res) => {
