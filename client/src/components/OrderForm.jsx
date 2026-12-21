@@ -3,6 +3,7 @@ import { api } from '../api.js';
 import { FIELD_LABELS, STATUS_LABELS, fieldLabel, toLocalInput } from '../constants.js';
 import { previewMissingFields } from '../triagePreview.js';
 import StatusBadge from './StatusBadge.jsx';
+import ApiErrorBox from './ApiErrorBox.jsx';
 
 const EMPTY = {
   client_event_name: '',
@@ -36,7 +37,7 @@ export default function OrderForm({ orderId, onDone, onCancel }) {
           delivery_datetime: toLocalInput(o.delivery_datetime),
         });
       })
-      .catch((e) => setError(e.message))
+      .catch((e) => setError(e))
       .finally(() => setLoading(false));
   }, [isEdit, orderId]);
 
@@ -63,7 +64,7 @@ export default function OrderForm({ orderId, onDone, onCancel }) {
           : `Pedido #${result.id} guardado: ${STATUS_LABELS[result.status]}.`;
       onDone(msg);
     } catch (err) {
-      setError(err.message);
+      setError(err);
       setSaving(false);
     }
   };
@@ -146,7 +147,7 @@ export default function OrderForm({ orderId, onDone, onCancel }) {
           children: <textarea rows={3} value={form.notes} onChange={set('notes')} placeholder="Info adicional (no bloquea)" />,
         })}
 
-        {error && <div className="error">⚠ {error}</div>}
+        <ApiErrorBox error={error} />
 
         <div className="form-actions">
           <button type="button" className="btn ghost" onClick={onCancel} disabled={saving}>
