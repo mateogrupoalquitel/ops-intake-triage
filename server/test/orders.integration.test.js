@@ -89,3 +89,23 @@ test('flujo completo: crear, buscar, filtrar, contar, cambiar estado', opts, asy
   const badStatus = await call('GET', '/orders?status=nope');
   assert.equal(badStatus.status, 400);
 });
+
+test('contadores consistentes con la lista, con y sin búsqueda', opts, async () => {
+  for (const q of ['', 'boda', 'congreso', 'zzz']) {
+    const suffix = q ? `?q=${encodeURIComponent(q)}` : '';
+    const counts = (await call('GET', `/orders/counts${suffix}`)).body;
+    const list = (await call('GET', `/orders${suffix}`)).body;
+    assert.equal(counts.all, list.length, `all q=${q}`);
+    let sum = 0;
+    for (const s of ['blocked', 'ready', 'in_prep', 'dispatched', 'cancelled']) {
+      const sep = suffix ? '&' : '?';
+      const filtered = (await call('GET', `/orders${suffix}${sep}status=${s}`)).body;
+      assert.equal(counts[s], filtered.length, `${s} q=${q}`);
+      sum += counts[s];
+    }
+    assert.equal(sum, counts.all, `suma q=${q}`);
+  }
+  // Limpiar la búsqueda vuelve al total
+  const total = (await call('GET', '/orders/counts')).body.all;
+  assert.equal(total, (await call('GET', '/orders')).body.length);
+});

@@ -1,11 +1,13 @@
 import { Fragment, useCallback, useEffect, useReducer, useRef, useState } from 'react';
 import { api } from '../api.js';
 import { DELIVERY_LABELS, FILTERS, STATUS_LABELS, formatDateTime } from '../constants.js';
-import { BUSY_LABELS, actionLabel, actionsFor, isRowBusy, rowReducer } from '../quickActions.js';
-import { normalizeSearch } from '../search.js';
+import { BUSY_LABELS, actionLabel, actionsFor, isRowBusy, needsConfirmation, rowReducer } from '../quickActions.js';
+import { normalizeSearch, searchDelay } from '../search.js';
 import StatusBadge from './StatusBadge.jsx';
 import MissingFields from './MissingFields.jsx';
 import ApiErrorBox from './ApiErrorBox.jsx';
+import ConfirmDialog from './ConfirmDialog.jsx';
+import OrderDrawer from './OrderDrawer.jsx';
 
 export default function Dashboard({ onEdit, flash, onDismissFlash }) {
   const [filter, setFilter] = useState('all');
@@ -17,13 +19,31 @@ export default function Dashboard({ onEdit, flash, onDismissFlash }) {
   const [error, setError] = useState(null);
   const [slow, setSlow] = useState(false);
   const [rows, dispatchRow] = useReducer(rowReducer, {});
+  const [detail, setDetail] = useState(null); // pedido abierto en el panel de detalle
+  const [confirm, setConfirm] = useState(null); // { order, action } pendiente de confirmar
   const requestSeq = useRef(0);
 
-  // Debounce de la búsqueda (250 ms).
+  // Debounce de la búsqueda al escribir; al limpiar se aplica al instante (searchDelay = 0).
   useEffect(() => {
-    const t = setTimeout(() => setSearch(normalizeSearch(searchInput)), 250);
+    const next = normalizeSearch(searchInput);
+    const delay = searchDelay(searchInput);
+    if (!delay) {
+      setSearch(next);
+      return undefined;
+    }
+    const t = setTimeout(() => setSearch(next), delay);
     return () => clearTimeout(t);
   }, [searchInput]);
+
+  const clearSearch = () => {
+    setSearchInput('');
+    setSearch('');
+  };
+
+  // Mantener el detalle sincronizado con la lista recargada.
+  useEffect(() => {
+    setDetail((d) => (d ? orders.find((o) => o.id === d.id) || d : d));
+  }, [orders]);
 
   // El error anterior queda visible mientras se reintenta, con indicador "Reintentando…".
   // requestSeq descarta respuestas viejas si el usuario cambió filtro/búsqueda mientras tanto.
@@ -69,6 +89,13 @@ export default function Dashboard({ onEdit, flash, onDismissFlash }) {
     }
   };
 
+  // Punto de entrada de las acciones: Cancelar pide confirmación primero.
+  const requestAction = (order, action) => {
+    if (isRowBusy(rows, order.id)) return;
+    if (needsConfirmation(action)) setConfirm({ order, action });
+    else changeStatus(order.id, action);
+  };
+
   const searching = Boolean(search);
 
   return (
@@ -97,13 +124,13 @@ export default function Dashboard({ onEdit, flash, onDismissFlash }) {
             type="search"
             value={searchInput}
             onChange={(e) => setSearchInput(e.target.value)}
-            onKeyDown={(e) => e.key === 'Escape' && setSearchInput('')}
+            onKeyDown={(e) => e.key === 'Escape' && clearSearch()}
             placeholder="Buscar cliente/evento o #pedido"
             aria-label="Buscar pedidos"
             maxLength={100}
           />
           {searchInput && (
-            <button className="search-clear" onClick={() => setSearchInput('')} aria-label="Limpiar búsqueda">
+            <button className="search-clear" onClick={clearSearch} aria-label="Limpiar búsqueda">
               ×
             </button>
           )}
@@ -143,7 +170,9 @@ export default function Dashboard({ onEdit, flash, onDismissFlash }) {
                     <tr className={`row-${o.status} ${busy ? 'is-busy' : ''} ${row?.error ? 'has-error' : ''}`}>
                       <td className="muted">{o.id}</td>
                       <td>
-                        <div className="strong">{o.client_event_name || <em className="muted">Sin nombre</em>}</div>
+                        <button className="link strong" onClick={() => setDetail(o)} title="Ver detalle">
+                          {o.client_event_name || <em className="muted">Sin nombre</em>}
+                        </button>
                         {o.items_text && <div className="sub">{o.items_text}</div>}
                       </td>
                       <td className="nowrap">{formatDateTime(o.delivery_datetime)}</td>
@@ -170,7 +199,7 @@ export default function Dashboard({ onEdit, flash, onDismissFlash }) {
                               key={action}
                               className={`btn ghost ${action === 'cancelled' ? 'danger' : ''}`}
                               disabled={busy}
-                              onClick={() => changeStatus(o.id, action)}
+                              onClick={() => requestAction(o, action)}
                             >
                               {busy && row.action === action ? (
                                 <>
@@ -210,6 +239,38 @@ export default function Dashboard({ onEdit, flash, onDismissFlash }) {
             </tbody>
           </table>
         </div>
+      )}
+
+      {detail && (
+        <OrderDrawer
+          order={detail}
+          rowState={rows[detail.id]}
+          paused={Boolean(confirm)}
+          onClose={() => setDetail(null)}
+          onEdit={onEdit}
+          onAction={(id, action) => requestAction(detail, action)}
+        />
+      )}
+
+      {confirm && (
+        <ConfirmDialog
+          title={`¿Cancelar el pedido #${confirm.order.id}?`}
+          confirmLabel="Sí, cancelar pedido"
+          cancelLabel="No, volver"
+          danger
+          onCancel={() => setConfirm(null)}
+          onConfirm={() => {
+            const { order, action } = confirm;
+            setConfirm(null);
+            changeStatus(order.id, action);
+          }}
+        >
+          <p>
+            <strong>{confirm.order.client_event_name || 'Sin nombre'}</strong>
+            {confirm.order.delivery_datetime && <> · {formatDateTime(confirm.order.delivery_datetime)}</>}
+          </p>
+          <p className="muted small">El pedido pasa a Cancelado. Se puede deshacer con “Reabrir”.</p>
+        </ConfirmDialog>
       )}
     </section>
   );
