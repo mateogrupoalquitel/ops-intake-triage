@@ -32,13 +32,13 @@ render.yaml  ← blueprint de Render (API + Postgres)
 - `blocked` y `ready` **no se pueden forzar a mano**: pedirlos en `/status` equivale a re-evaluar con la regla.
 - El frontend tiene una copia de solo lectura (`client/src/triagePreview.js`) para la vista previa en vivo;
   el backend siempre recalcula al guardar.
-- Tests: `cd server && npm test` (13 casos).
+- Tests: `cd server && npm test` (regla, CORS y rutas) y `cd client && npm test` (errores de red).
 
 ## API
 
 | Método | Ruta | Descripción |
 |---|---|---|
-| GET | `/api/health` | `{ ok, db }` (chequea la conexión a Postgres) |
+| GET | `/api/health` | `{ ok, db, cors }`: chequea Postgres y muestra los orígenes CORS efectivos |
 | GET | `/api/orders?status=blocked` | Lista (filtro opcional: `all`, `blocked`, `ready`, `in_prep`, `dispatched`, `cancelled`) |
 | GET | `/api/orders/counts` | Contadores por estado + `all` |
 | GET | `/api/orders/:id` | Un pedido |
@@ -84,7 +84,7 @@ npm run dev                   # http://localhost:5173
    ```
 
 Sin blueprint: crear un Postgres y un Web Service con Root Directory `server`, Build `npm install`,
-Start `npm run db:migrate && npm start`, y la variable `DATABASE_URL` = Internal Database URL.
+Start `npm start` (aplica el schema al arrancar), y la variable `DATABASE_URL` = Internal Database URL.
 
 ### Frontend en Vercel
 1. Vercel → **Add New → Project** → importar el repo.
@@ -93,6 +93,12 @@ Start `npm run db:migrate && npm start`, y la variable `DATABASE_URL` = Internal
 4. Deploy. Si cambiás `VITE_API_URL` después, hay que redeployar (se inyecta en el build).
 
 Nota: el plan free de Render duerme el servicio tras inactividad; el primer request puede tardar ~1 min.
+
+## Si el frontend no conecta con la API
+El cartel de error muestra el tipo de fallo, el request y qué revisar:
+- **CORS / respuesta bloqueada**: el host responde. Abrí `<API>/api/health` en el navegador: si no da `{"ok":true,...}` el servicio está caído o la URL es otra; si da OK, mirá el campo `cors` y que incluya exactamente la URL de Vercel.
+- **Red / servidor inalcanzable**: la URL de `VITE_API_URL` no corresponde a ningún servicio vivo (revisá el nombre real en Render; puede tener sufijo).
+- **Timeout**: cold start del plan free; reintentar.
 
 ## Fuera de alcance (MVP)
 Login / multiusuario, precios, contratos, seguros, calendario de disponibilidad, stock por serial, historial de cambios.

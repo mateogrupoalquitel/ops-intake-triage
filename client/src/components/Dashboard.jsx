@@ -3,6 +3,7 @@ import { api } from '../api.js';
 import { DELIVERY_LABELS, FILTERS, STATUS_LABELS, formatDateTime } from '../constants.js';
 import StatusBadge from './StatusBadge.jsx';
 import MissingFields from './MissingFields.jsx';
+import ApiErrorBox from './ApiErrorBox.jsx';
 
 // Acciones rápidas según el estado actual. 'auto' = re-evaluar con la regla de triage.
 const QUICK_ACTIONS = {
@@ -20,17 +21,27 @@ export default function Dashboard({ onEdit, flash, onDismissFlash }) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
   const [busyId, setBusyId] = useState(null);
+  const [slow, setSlow] = useState(false);
 
+  // El error anterior queda visible mientras se reintenta, con indicador "Reintentando…".
   const load = useCallback(async () => {
     setLoading(true);
-    setError(null);
+    setSlow(false);
+    const started = Date.now();
+    const slowTimer = setTimeout(() => setSlow(true), 4000);
     try {
       const [list, c] = await Promise.all([api.listOrders(filter), api.counts()]);
       setOrders(list);
       setCounts(c);
+      setError(null);
     } catch (e) {
-      setError(e.message);
+      // Si falla al instante, dejar visible "Reintentando…" un momento para que se note el intento.
+      const elapsed = Date.now() - started;
+      if (elapsed < 600) await new Promise((r) => setTimeout(r, 600 - elapsed));
+      setError(e);
     } finally {
+      clearTimeout(slowTimer);
+      setSlow(false);
       setLoading(false);
     }
   }, [filter]);
@@ -45,7 +56,7 @@ export default function Dashboard({ onEdit, flash, onDismissFlash }) {
       await api.setStatus(id, status);
       await load();
     } catch (e) {
-      setError(e.message);
+      setError(e);
     } finally {
       setBusyId(null);
     }
@@ -72,19 +83,13 @@ export default function Dashboard({ onEdit, flash, onDismissFlash }) {
         ))}
       </nav>
 
-      {error && (
-        <div className="error">
-          ⚠ {error}{' '}
-          <button className="btn" onClick={load} disabled={loading}>
-            {loading ? 'Reintentando…' : 'Reintentar'}
-          </button>
-        </div>
-      )}
+      {slow && <div className="flash">La API está tardando: si estuvo inactiva puede estar despertando (hasta ~1 min)…</div>}
+      <ApiErrorBox error={error} onRetry={load} retrying={loading} />
 
-      {loading && !orders.length ? (
+      {loading && !orders.length && !error ? (
         <p className="muted">Cargando…</p>
       ) : !orders.length ? (
-        <p className="empty">No hay pedidos en esta vista.</p>
+        !error && <p className="empty">No hay pedidos en esta vista.</p>
       ) : (
         <div className="table-wrap">
           <table className="orders">

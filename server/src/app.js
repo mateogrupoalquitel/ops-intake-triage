@@ -13,12 +13,15 @@ export function createApp() {
   app.use(cors(origins ? { origin: origins } : undefined));
   app.use(express.json({ limit: '200kb' }));
 
+  // Muestra los orígenes CORS efectivos para diagnosticar desde el navegador.
+  const corsInfo = origins || '*';
+  app.get('/', (_req, res) => res.json({ service: 'ops-intake-api', health: '/api/health' }));
   app.get('/api/health', async (_req, res) => {
     try {
       await query('SELECT 1');
-      res.json({ ok: true, db: 'up' });
+      res.json({ ok: true, db: 'up', cors: corsInfo });
     } catch (err) {
-      res.status(503).json({ ok: false, db: 'down', error: err.message });
+      res.status(503).json({ ok: false, db: 'down', error: err.message, cors: corsInfo });
     }
   });
 

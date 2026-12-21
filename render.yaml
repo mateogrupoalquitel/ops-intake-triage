@@ -12,8 +12,8 @@ services:
     plan: free
     rootDir: server
     buildCommand: npm install
-    # La migración es idempotente (CREATE TABLE IF NOT EXISTS), se corre en cada arranque.
-    startCommand: npm run db:migrate && npm start
+    # src/index.js aplica db/schema.sql (idempotente) al arrancar, sin tumbar el server si la DB falla.
+    startCommand: npm start
     healthCheckPath: /api/health
     envVars:
       - key: DATABASE_URL
