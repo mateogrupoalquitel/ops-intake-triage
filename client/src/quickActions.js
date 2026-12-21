@@ -43,3 +43,6 @@ export function rowReducer(state, event) {
 }
 
 export const isRowBusy = (state, id) => Boolean(state[id]?.action);
+
+// Acciones destructivas que piden confirmación antes de ejecutarse.
+export const needsConfirmation = (action) => action === 'cancelled';
